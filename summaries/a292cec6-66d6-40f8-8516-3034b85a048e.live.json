@@ -1,0 +1,32 @@
+{
+  "bot_id": "a292cec6-66d6-40f8-8516-3034b85a048e",
+  "updated_at": "2026-04-22T09:53:38.425022Z",
+  "turn_count": 5,
+  "transcript": [
+    {
+      "turn": 1,
+      "speaker": "Human",
+      "content": "Hi!   So today we will discuss a couple of   Update regarding the security master"
+    },
+    {
+      "turn": 2,
+      "speaker": "Human",
+      "content": "Where we check.   Stories are done and which stories are still in progress."
+    },
+    {
+      "turn": 3,
+      "speaker": "Human",
+      "content": "We will start with the Bond details one where it's still in progress."
+    },
+    {
+      "turn": 4,
+      "speaker": "Human",
+      "content": "However, we have finished.   The most part of it."
+    },
+    {
+      "turn": 5,
+      "speaker": "Human",
+      "content": "And regarding the miscellaneous section, it has been over which is great.   As well as the CDs currently in the code review stages."
+    }
+  ]
+}

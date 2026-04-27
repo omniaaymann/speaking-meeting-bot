@@ -27,8 +27,9 @@ pipecat_ws_logger.setLevel(logging.WARNING)
 
 async def api_key_middleware(request: Request, call_next):
     """Middleware to check for MeetingBaas API key in headers."""
-    # Skip API key check for docs and openapi endpoints
-    if request.url.path in ["/docs", "/openapi.json", "/redoc"]:
+    # Skip API key check for docs, openapi endpoints, and the built UI
+    if request.url.path in ["/docs", "/openapi.json", "/redoc"] or \
+            request.url.path.startswith("/ui"):
         return await call_next(request)
 
     api_key = request.headers.get("x-meeting-baas-api-key")
@@ -159,11 +160,11 @@ def create_app() -> FastAPI:
                 }
 
         openapi_schema["servers"] = [
+            {"url": "/", "description": "Local development server (default)"},
             {
                 "url": "https://speaking.meetingbaas.com",
                 "description": "Production server",
             },
-            {"url": "/", "description": "Local development server"},
         ]
         app.openapi_schema = openapi_schema
         return app.openapi_schema
@@ -182,6 +183,14 @@ def create_app() -> FastAPI:
     # Include the routers
     app.include_router(app_router)
     app.include_router(websocket_router)
+
+    # Serve the built React UI at /ui (only when frontend/dist exists)
+    from pathlib import Path
+    from fastapi.staticfiles import StaticFiles
+
+    dist = Path("frontend/dist")
+    if dist.exists():
+        app.mount("/ui", StaticFiles(directory=dist, html=True), name="ui")
 
     # Add a health endpoint
     @app.get("/health", tags=["system"])

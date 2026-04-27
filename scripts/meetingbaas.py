@@ -1,8 +1,19 @@
 import argparse
 import asyncio
-import os
+import json
 import os
 from datetime import datetime
+
+# ── websockets v12+ compatibility shim ─────────────────────────────────────
+# Pipecat's WebsocketClientOutputTransport references `websockets.State` which
+# was moved to `websockets.connection.State` in websockets v12.  Restore the
+# top-level alias so Pipecat works with v12/v13 without any code changes inside
+# the pipecat package itself.
+import websockets as _ws
+if not hasattr(_ws, "State"):
+    from websockets.connection import State as _WsState
+    _ws.State = _WsState
+# ────────────────────────────────────────────────────────────────────────────
 
 import aiohttp
 import pytz
@@ -14,13 +25,12 @@ from pipecat.frames.frames import LLMMessagesFrame, TextFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineTask
-from pipecat.processors.aggregators.openai_llm_context import OpenAILLMContext
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair, LLMUserAggregatorParams
 from pipecat.serializers.protobuf import ProtobufFrameSerializer
-from pipecat.services.cartesia.tts import CartesiaTTSService
-from pipecat.services.deepgram.stt import DeepgramSTTService
-
-# from pipecat.services.gladia.stt import GladiaSTTService
-from pipecat.services.openai.llm import OpenAILLMService
+from pipecat.services.kokoro.tts import KokoroTTSService
+from pipecat.services.ollama.llm import OLLamaLLMService
+from pipecat.services.whisper.stt import WhisperSTTService
 from pipecat.transports.network.websocket_client import (
     WebsocketClientParams,
     WebsocketClientTransport,
@@ -38,6 +48,12 @@ from pipecat.services.llm_service import FunctionCallParams
 load_dotenv(override=True)
 
 logger = configure_logger()
+
+KOKORO_VOICES = {
+    "MALE": "am_michael",
+    "FEMALE": "af_heart",
+    "DEFAULT": "af_heart",
+}
 
 # Ensure logs are flushed immediately and are human-readable
 handler = logging.StreamHandler(sys.stdout)
@@ -103,6 +119,7 @@ async def main(
     streaming_audio_frequency: str = "24khz",
     websocket_url: str = "",
     enable_tools: bool = True,
+    meetingbaas_bot_id: str = "",
 ):
     """
     Run the MeetingBaas bot with specified configurations
@@ -116,10 +133,6 @@ async def main(
         websocket_url: Full WebSocket URL to connect to, including any path
         enable_tools: Whether to enable function tools like weather and time
     """
-    # Set TaskManager event loop FIRST, before any other pipecat operations
-    from pipecat.utils.asyncio import TaskManager
-    TaskManager.set_event_loop(TaskManager, asyncio.get_running_loop())
-    
     log_and_flush(logging.INFO, f"[STARTUP] MeetingBaas bot launching with persona: {persona_name}")
     load_dotenv()
 
@@ -127,20 +140,22 @@ async def main(
         log_and_flush(logging.ERROR, "[ERROR] WebSocket URL not provided")
         return
     log_and_flush(logging.INFO, f"[CONFIG] Using WebSocket URL: {websocket_url}")
-    # Extract bot_id from the websocket_url if possible
-    # Format is usually: ws://localhost:{PORT}/pipecat/{client_id} or the ngrok URL
-    parts = websocket_url.split("/")
-    # Dynamically determine the expected port for localhost URLs
-    expected_local_port = os.getenv("PORT", "7014")
-    if "localhost" in websocket_url and f":{expected_local_port}/pipecat/" in websocket_url:
-        bot_id = parts[-1] if len(parts) > 3 else "unknown"
-    elif "ngrok.io" in websocket_url:
-        # Assume ngrok URL will have the client_id as the last part after /pipecat/
-        bot_id = parts[-1] if len(parts) > 3 and parts[-2] == "pipecat" else "unknown"
+
+    # Prefer the MeetingBaas bot ID passed explicitly (this is the same ID returned to
+    # the caller from POST /bots, so summaries will be findable by that ID).
+    # Fall back to extracting the internal client_id from the WebSocket URL.
+    if meetingbaas_bot_id:
+        bot_id = meetingbaas_bot_id
     else:
-        # Fallback for other URL formats or if client_id is not easily extractable
-        bot_id = parts[-1] if len(parts) > 3 else "unknown"
-    logger.info(f"Using bot ID: {bot_id}")
+        parts = websocket_url.split("/")
+        expected_local_port = os.getenv("PORT", "7014")
+        if "localhost" in websocket_url and f":{expected_local_port}/pipecat/" in websocket_url:
+            bot_id = parts[-1] if len(parts) > 3 else "unknown"
+        elif "ngrok.io" in websocket_url or "ngrok-free.app" in websocket_url:
+            bot_id = parts[-1] if len(parts) > 3 and parts[-2] == "pipecat" else "unknown"
+        else:
+            bot_id = parts[-1] if len(parts) > 3 else "unknown"
+    log_and_flush(logging.INFO, f"[CONFIG] Using bot ID (for summaries): {bot_id}")
 
 
     output_sample_rate = 24000 if streaming_audio_frequency == "24khz" else 16000
@@ -149,6 +164,19 @@ async def main(
 
     print("Event loop set for Pipecat:", asyncio.get_running_loop())
 
+    # VAD is configured on LLMUserAggregatorParams (not on transport) as required
+    # by the current Pipecat version.  min_volume is kept low (0.1) because
+    # Google Meet audio arriving via MeetingBaas is often at a reduced level.
+    _vad_analyzer = SileroVADAnalyzer(
+        sample_rate=16000,
+        params=VADParams(
+            threshold=0.5,
+            min_speech_duration_ms=250,
+            min_silence_duration_ms=800,
+            min_volume=0.1,
+        ),
+    )
+
     transport = WebsocketClientTransport(
         uri=websocket_url,
         params=WebsocketClientParams(
@@ -156,15 +184,6 @@ async def main(
             audio_out_enabled=True,
             add_wav_header=False,
             audio_in_enabled=True,
-            vad_analyzer=SileroVADAnalyzer(
-                sample_rate=16000,
-                params=VADParams(
-                    threshold=0.5,
-                    min_speech_duration_ms=250,
-                    min_silence_duration_ms=100,
-                    min_volume=0.6,
-                ),
-            ),
             audio_in_passthrough=True,
             serializer=ProtobufFrameSerializer(),
             timeout=300,
@@ -205,24 +224,22 @@ async def main(
     else:
         log_and_flush(logging.INFO, "[PERSONA] No additional content found for persona")
 
-    # Use the voice ID from the persona data, falling back to env var if not set
-    voice_id = persona.get("cartesia_voice_id") or os.getenv("CARTESIA_VOICE_ID")
-    log_and_flush(logging.INFO, f"[PERSONA] Using voice ID: {voice_id}")
+    gender = persona.get("gender", "DEFAULT").upper()
+    voice = KOKORO_VOICES.get(gender, KOKORO_VOICES["DEFAULT"])
+    log_and_flush(logging.INFO, f"[PERSONA] Using Kokoro voice: {voice} (gender: {gender})")
 
-    tts = CartesiaTTSService(
-        api_key=os.getenv("CARTESIA_API_KEY"),
-        voice_id=voice_id,
-        sample_rate=output_sample_rate,
-        speed="normal",
+    tts = KokoroTTSService(
+        settings=KokoroTTSService.Settings(voice=voice),
     )
-    log_and_flush(logging.INFO, f"[TTS] Cartesia TTS initialized with sample_rate={output_sample_rate}, voice_id={voice_id}")
+    log_and_flush(logging.INFO, f"[TTS] Kokoro TTS initialized with voice={voice}")
 
-    llm = OpenAILLMService(
-        api_key=os.getenv("OPENAI_API_KEY"),
-        model="gpt-4-turbo-preview",
-        run_in_parallel=False,
+    llm = OLLamaLLMService(
+        base_url=os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+        settings=OLLamaLLMService.Settings(
+            model=os.getenv("LOCAL_LLM_MODEL", "llama3.1:8b"),
+        ),
     )
-    log_and_flush(logging.INFO, f"[LLM] OpenAI LLM initialized with model=gpt-4-turbo-preview")
+    log_and_flush(logging.INFO, f"[LLM] Ollama LLM initialized with model={os.getenv('LOCAL_LLM_MODEL', 'llama3.1:8b')}")
 
     if enable_tools:
         log_and_flush(logging.INFO, "[TOOLS] Registering function tools")
@@ -268,18 +285,14 @@ async def main(
     language = persona.get("language_code", "en-US")
     log_and_flush(logging.INFO, f"[PERSONA] Using language: {language}")
 
-    stt = DeepgramSTTService(
-        api_key=os.getenv("DEEPGRAM_API_KEY"),
-        encoding="linear16" if streaming_audio_frequency == "16khz" else "linear24",
-        sample_rate=output_sample_rate,
-        language=language,
+    stt = WhisperSTTService(
+        device="cpu",
+        compute_type="int8",
+        settings=WhisperSTTService.Settings(
+            model=os.getenv("LOCAL_STT_MODEL", "base"),
+            language=language,
+        ),
     )
-    # stt = GladiaSTTService(
-    #     api_key=os.getenv("GLADIA_API_KEY"),
-    #     encoding="linear16" if streaming_audio_frequency == "16khz" else "linear24",
-    #     sample_rate=output_sample_rate,
-    #     language=language,  # Use language from persona
-    # )
 
     bot_name = persona_name or "Bot"
     log_and_flush(logging.INFO, f"[BOT] Using bot name: {bot_name}")
@@ -306,15 +319,14 @@ async def main(
 
     # Create the context object - with or without tools
     if enable_tools and tools:
-        context = OpenAILLMContext(messages, tools)
+        context = LLMContext(messages=messages, tools=tools)
     else:
-        context = OpenAILLMContext(messages)
+        context = LLMContext(messages=messages)
 
-    # Get the context aggregator pair using the LLM's method
-    # This handles properly setting up the context aggregators
-    aggregator_pair = llm.create_context_aggregator(context)
-
-    # Get the user and assistant aggregators from the pair
+    aggregator_pair = LLMContextAggregatorPair(
+        context,
+        user_params=LLMUserAggregatorParams(vad_analyzer=_vad_analyzer),
+    )
     user_aggregator = aggregator_pair.user()
     assistant_aggregator = aggregator_pair.assistant()
 
@@ -335,7 +347,11 @@ async def main(
         transport.output(),  # Add transport output to send audio/data
     ])
 
-    task = PipelineTask(pipeline, params=PipelineParams(allow_interruptions=True, check_dangling_tasks=True))
+    task = PipelineTask(pipeline, params=PipelineParams(
+        allow_interruptions=True,
+        check_dangling_tasks=True,
+        audio_out_sample_rate=output_sample_rate,
+    ))
     runner = PipelineRunner()
 
     # Add a simple test to verify TTS is working
@@ -368,6 +384,62 @@ async def main(
     else:
         log_and_flush(logging.INFO, "[BOT] No entry message configured")
 
+    # Background task: write context.messages to a .live.json file every 5 s
+    # so that GET /transcript/live/{bot_id} can serve the running transcript.
+    async def _live_transcript_writer():
+        from pathlib import Path
+        summaries_dir = Path("summaries")
+        summaries_dir.mkdir(exist_ok=True)
+        live_path = summaries_dir / f"{bot_id}.live.json"
+        speaker_file = summaries_dir / f"{bot_id}.speaker.json"
+        # Maps turn index → human-readable speaker name captured at the moment the
+        # turn was first detected. The main server process writes the current speaker
+        # to speaker_file whenever a participant's isSpeaking flag changes.
+        speaker_map: dict[int, str] = {}
+        last_count = 0
+        while True:
+            await asyncio.sleep(5)
+            try:
+                messages = context.messages if hasattr(context, "messages") else []
+                turns = [
+                    m for m in messages
+                    if m.get("role") in ("user", "assistant") and m.get("content", "").strip()
+                ]
+                if len(turns) != last_count:
+                    # For each newly detected user turn, snapshot the current speaker.
+                    for i in range(last_count, len(turns)):
+                        if turns[i].get("role") == "user" and i not in speaker_map:
+                            try:
+                                data = json.loads(speaker_file.read_text(encoding="utf-8"))
+                                speaker_map[i] = data.get("current_speaker") or "Human"
+                            except Exception:
+                                speaker_map[i] = "Human"
+                    last_count = len(turns)
+                    live_data = {
+                        "bot_id": bot_id,
+                        "updated_at": datetime.utcnow().isoformat() + "Z",
+                        "turn_count": len(turns),
+                        "transcript": [
+                            {
+                                "turn": i + 1,
+                                "speaker": (
+                                    speaker_map.get(i, "Human")
+                                    if m["role"] == "user"
+                                    else (bot_name or "Bot")
+                                ),
+                                "content": m["content"].strip(),
+                            }
+                            for i, m in enumerate(turns)
+                        ],
+                    }
+                    live_path.write_text(
+                        json.dumps(live_data, indent=2, ensure_ascii=False), encoding="utf-8"
+                    )
+            except Exception:
+                pass  # Never crash the main pipeline
+
+    live_writer_task = asyncio.create_task(_live_transcript_writer())
+
     try:
         log_and_flush(logging.INFO, "[RUN] Starting pipeline runner...")
         log_and_flush(logging.INFO, f"[RUN] Pipeline components: {[type(c).__name__ for c in pipeline._processors]}")
@@ -378,6 +450,30 @@ async def main(
         import traceback
         log_and_flush(logging.ERROR, f"[ERROR] Traceback: {traceback.format_exc()}")
         raise
+    finally:
+        # Stop the live transcript writer
+        live_writer_task.cancel()
+        try:
+            await live_writer_task
+        except asyncio.CancelledError:
+            pass
+
+        # Save conversation and generate structured summary when pipeline ends
+        try:
+            conversation = context.messages if hasattr(context, "messages") else []
+            if any(m.get("role") in ("user", "assistant") for m in conversation):
+                from app.services.summary_service import save_conversation_and_summarize
+                saved_path = save_conversation_and_summarize(
+                    bot_id=bot_id,
+                    conversation=conversation,
+                    meeting_url="",
+                    bot_name=persona_name,
+                )
+                log_and_flush(logging.INFO, f"[SUMMARY] Conversation saved to {saved_path}")
+            else:
+                log_and_flush(logging.INFO, "[SUMMARY] No conversation to save")
+        except Exception as e:
+            log_and_flush(logging.ERROR, f"[SUMMARY] Failed to save conversation: {e}")
 
 
 if __name__ == "__main__":
@@ -408,32 +504,48 @@ if __name__ == "__main__":
         help="Enable function tools like weather and time",
     )
     parser.add_argument("--client-id", help="Internal client ID for the bot")
-    parser.add_argument("--persona-data-json", help="Persona data as JSON string")
+    parser.add_argument("--persona-data-json", help="Persona data as JSON string (legacy; prefer --persona-data-file)")
+    parser.add_argument("--persona-data-file", help="Path to a JSON file containing persona data")
     parser.add_argument("--api-key", help="API key for authentication")
     parser.add_argument("--meetingbaas-bot-id", help="MeetingBaas bot ID")
 
     args = parser.parse_args()
 
-    # Determine persona name from persona data JSON if provided
+    # Determine persona name from persona data (file takes priority over inline JSON)
     persona_name = args.persona_name
-    if args.persona_data_json:
+    persona_data_raw = None
+
+    if args.persona_data_file:
         try:
-            import json
-            persona_data = json.loads(args.persona_data_json)
-            # Use the folder name key if available, otherwise fall back to looking up by display name
-            # The persona_data should contain a key that matches the folder name
-            # For now, we'll extract it from the persona data or use a mapping
-            # The persona folder names are like "interviewer", not "Technical Interviewer Bot"
-            # We need to find the folder name that corresponds to this persona
+            import json as _json
+            import os as _os
+            with open(args.persona_data_file, "r", encoding="utf-8") as _f:
+                persona_data_raw = _json.load(_f)
+            # Clean up the temp file immediately after reading
+            try:
+                _os.remove(args.persona_data_file)
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"Error reading persona data file: {e}")
+    elif args.persona_data_json:
+        try:
+            import json as _json
+            persona_data_raw = _json.loads(args.persona_data_json)
+        except Exception as e:
+            print(f"Error parsing persona data JSON: {e}")
+
+    if persona_data_raw:
+        try:
             from config.persona_utils import PersonaManager
             pm = PersonaManager()
-            # Try to find persona by matching the display name
+            # Try to find the folder name matching this persona's display name
             for folder_name, data in pm.personas.items():
-                if data.get("name") == persona_data.get("name"):
+                if data.get("name") == persona_data_raw.get("name"):
                     persona_name = folder_name
                     break
         except Exception as e:
-            print(f"Error parsing persona data JSON: {e}")
+            print(f"Error resolving persona name: {e}")
 
     # Run the bot
     asyncio.run(
@@ -445,5 +557,6 @@ if __name__ == "__main__":
             streaming_audio_frequency=args.streaming_audio_frequency,
             websocket_url=args.websocket_url,
             enable_tools=args.enable_tools,
+            meetingbaas_bot_id=args.meetingbaas_bot_id or "",
         )
     )

@@ -1,0 +1,17 @@
+{
+  "bot_id": "bb8ca243-e9f0-4bbb-a64b-5da7bb916c92",
+  "updated_at": "2026-04-22T11:04:00.629467Z",
+  "turn_count": 2,
+  "transcript": [
+    {
+      "turn": 1,
+      "speaker": "Omnia Ayman",
+      "content": "So today we will discuss a couple of updates regarding"
+    },
+    {
+      "turn": 2,
+      "speaker": "baas_onboarder",
+      "content": "Testing TTS output"
+    }
+  ]
+}

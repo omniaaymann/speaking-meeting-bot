@@ -1,54 +1,61 @@
 import json
 import logging
 from enum import Enum
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, Optional
 
 import requests
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field
 
 logger = logging.getLogger("meetingbaas-api")
 
+MEETINGBAAS_API_BASE = "https://api.meetingbaas.com"
+
 
 class RecordingMode(str, Enum):
-    """Available recording modes for the MeetingBaas API"""
-
     SPEAKER_VIEW = "speaker_view"
     GALLERY_VIEW = "gallery_view"
-    SCREEN_SHARE = "screen_share"
+    AUDIO_ONLY = "audio_only"
 
 
-class AutomaticLeave(BaseModel):
-    """Settings for automatic leaving of meetings"""
+class StreamingConfig(BaseModel):
+    """
+    WebSocket streaming configuration for MeetingBaas API v2.
+    Field names and audio_frequency type differ from v1:
+      v1: input/output (str), audio_frequency: "16khz"
+      v2: input_url/output_url (uri str), audio_frequency: int (16000|24000|32000|48000)
+    """
 
-    waiting_room_timeout: int = 600
-    noone_joined_timeout: int = 0
+    input_url: str
+    output_url: str
+    audio_frequency: int = 16000  # valid: 16000, 24000, 32000, 48000
 
 
-class SpeechToText(BaseModel):
-    """Speech to text settings"""
+class MeetingBaasV2Request(BaseModel):
+    """
+    Request body for POST /v2/bots
+    Reference: https://docs.meetingbaas.com/api-v2/reference/bots/create-bot
+    """
 
-    provider: str = "Gladia"
-    api_key: Optional[str] = None
+    # Required
+    meeting_url: str
+    bot_name: str
 
+    # Streaming
+    streaming_enabled: bool = True
+    streaming_config: Optional[StreamingConfig] = None
 
-class Streaming(BaseModel):
-    """WebSocket streaming configuration"""
-
-    input: str
-    output: str
-    audio_frequency: str = "16khz"
+    # Optional
+    recording_mode: RecordingMode = RecordingMode.SPEAKER_VIEW
+    bot_image: Optional[str] = None
+    entry_message: Optional[str] = None
+    extra: Optional[Dict[str, Any]] = None
+    webhook_url: Optional[str] = None
+    deduplication_key: Optional[str] = None
+    allow_multiple_bots: bool = True
 
 
 def stringify_values(obj: Any) -> Any:
-    """
-    Recursively convert any values that might cause JSON serialization issues to strings.
-
-    Args:
-        obj: Any Python object to stringify
-
-    Returns:
-        The object with all non-serializable values converted to strings
-    """
+    """Recursively ensure all values are JSON-serializable."""
     if isinstance(obj, dict):
         return {k: stringify_values(v) for k, v in obj.items()}
     elif isinstance(obj, list):
@@ -56,34 +63,7 @@ def stringify_values(obj: Any) -> Any:
     elif isinstance(obj, (str, int, float, bool, type(None))):
         return obj
     else:
-        # For any other type, convert to string
         return str(obj)
-
-
-class MeetingBaasRequest(BaseModel):
-    """
-    Complete model for MeetingBaas API request
-    Reference: https://docs.meetingbaas.com/api-reference/bots/join
-    """
-
-    # Required fields
-    meeting_url: str
-    bot_name: str
-    reserved: bool = False
-    streaming: Streaming  # Now a required field
-
-    # Optional fields with defaults
-    automatic_leave: AutomaticLeave = Field(default_factory=AutomaticLeave)
-    recording_mode: RecordingMode = RecordingMode.SPEAKER_VIEW
-
-    # Optional fields
-    bot_image: Optional[str] = None  # Changed from HttpUrl to str
-    deduplication_key: Optional[str] = None
-    entry_message: Optional[str] = None
-    extra: Optional[Dict[str, Any]] = None
-    speech_to_text: Optional[SpeechToText] = None
-    start_time: Optional[int] = None
-    webhook_url: Optional[str] = None
 
 
 def create_meeting_bot(
@@ -97,109 +77,57 @@ def create_meeting_bot(
     extra: Optional[Dict[str, Any]] = None,
     streaming_audio_frequency: str = "16khz",
     webhook_url: Optional[str] = None,
-):
+) -> Optional[str]:
     """
-    Direct API call to MeetingBaas to create a bot
-
-    Args:
-        meeting_url: URL of the meeting to join
-        websocket_url: Base WebSocket URL for audio streaming
-        bot_id: Unique identifier for the bot
-        persona_name: Name to display for the bot
-        api_key: MeetingBaas API key
-        bot_image: Optional URL for bot avatar
-        entry_message: Optional message to send when joining
-        extra: Optional additional metadata for the bot
-        streaming_audio_frequency: Audio frequency for streaming (16khz or 24khz)
+    Create a bot via MeetingBaas API v2 (POST /v2/bots).
 
     Returns:
-        str: The bot ID if successful, None otherwise
+        The bot_id string on success, None on failure.
     """
-    # Ensure all inputs are primitive types to avoid serialization issues
     if bot_image is not None:
-        bot_image = str(bot_image)  # Ensure bot_image is a string
+        bot_image = str(bot_image)
 
-    # Create the WebSocket path for streaming
     websocket_with_path = f"{websocket_url}/ws/{bot_id}"
 
-    # Create streaming config
-    streaming = Streaming(
-        input=websocket_with_path,
-        output=websocket_with_path,
-        audio_frequency=streaming_audio_frequency,
-    )
+    # Convert "16khz"/"24khz" strings to integer Hz values expected by v2
+    freq_map = {"16khz": 16000, "24khz": 24000, "32khz": 32000, "48khz": 48000}
+    audio_freq_int = freq_map.get(streaming_audio_frequency.lower(), 16000)
 
-    # Create request model
-    request = MeetingBaasRequest(
+    request = MeetingBaasV2Request(
         meeting_url=meeting_url,
         bot_name=persona_name,
-        reserved=False,
-        deduplication_key=f"{persona_name}-BaaS-{bot_id}",
-        streaming=streaming,
+        streaming_enabled=True,
+        streaming_config=StreamingConfig(
+            input_url=websocket_with_path,
+            output_url=websocket_with_path,
+            audio_frequency=audio_freq_int,
+        ),
         bot_image=bot_image,
         entry_message=entry_message,
         extra=extra,
         webhook_url=webhook_url,
+        deduplication_key=f"{persona_name}-BaaS-{bot_id}",
     )
 
-    # Convert request to dict for the API call with custom handler for non-serializable types
-    try:
-        # First try the normal approach
-        config = request.model_dump(exclude_none=True)
-        # Make sure all values are serializable
-        config = stringify_values(config)
-    except Exception as e:
-        logger.warning(f"Error in model_dump: {e}, trying manual conversion")
-        # Fall back to manual conversion if that fails
-        config = {
-            "meeting_url": meeting_url,
-            "bot_name": persona_name,
-            "reserved": False,
-            "deduplication_key": f"{persona_name}-BaaS-{bot_id}",
-            "streaming": {
-                "input": websocket_with_path,
-                "output": websocket_with_path,
-                "audio_frequency": streaming_audio_frequency,
-            },
-        }
+    config = stringify_values(request.model_dump(exclude_none=True))
 
-        # Add optional fields
-        if bot_image:
-            config["bot_image"] = str(bot_image)
-        if entry_message:
-            config["entry_message"] = entry_message
-        if extra:
-            config["extra"] = extra
-
-        # Ensure all values are serializable
-        config = stringify_values(config)
-
-    url = "https://api.meetingbaas.com/bots"
+    url = f"{MEETINGBAAS_API_BASE}/v2/bots"
     headers = {
         "Content-Type": "application/json",
         "x-meeting-baas-api-key": api_key,
     }
 
     try:
-        logger.info(f"Creating MeetingBaas bot for {meeting_url}")
-        logger.debug(f"Request payload: {config}")
-
-        # Try to serialize the payload to catch any JSON serialization issues
-        try:
-            json.dumps(config)
-        except TypeError as e:
-            logger.error(f"JSON serialization error: {e}")
-            # Use our stringify_values function to convert all non-serializable values
-            config = stringify_values(config)
-            logger.info("Applied stringify_values to fix JSON serialization issues")
+        logger.info(f"Creating MeetingBaas v2 bot for {meeting_url}")
+        logger.debug(f"Request payload: {json.dumps(config)}")
 
         response = requests.post(url, json=config, headers=headers)
 
-        if response.status_code == 200:
+        if response.status_code == 201:
             data = response.json()
-            bot_id = data.get("bot_id")
-            logger.info(f"Bot created with ID: {bot_id}")
-            return bot_id
+            created_bot_id = data.get("data", {}).get("bot_id")
+            logger.info(f"Bot created with ID: {created_bot_id}")
+            return created_bot_id
         else:
             logger.error(
                 f"Failed to create bot: {response.status_code} - {response.text}"
@@ -212,23 +140,20 @@ def create_meeting_bot(
 
 def leave_meeting_bot(bot_id: str, api_key: str) -> bool:
     """
-    Call the MeetingBaas API to make a bot leave a meeting.
-
-    Args:
-        bot_id: The ID of the bot to remove
-        api_key: MeetingBaas API key
+    Make a bot leave a meeting via MeetingBaas API v2 (POST /v2/bots/:id/leave).
 
     Returns:
-        bool: True if successful, False otherwise
+        True on success, False on failure.
     """
-    url = f"https://api.meetingbaas.com/bots/{bot_id}"
+    url = f"{MEETINGBAAS_API_BASE}/v2/bots/{bot_id}/leave"
     headers = {
+        "Content-Type": "application/json",
         "x-meeting-baas-api-key": api_key,
     }
 
     try:
         logger.info(f"Removing bot with ID: {bot_id}")
-        response = requests.delete(url, headers=headers)
+        response = requests.post(url, headers=headers)
 
         if response.status_code == 200:
             logger.info(f"Bot {bot_id} successfully left the meeting")

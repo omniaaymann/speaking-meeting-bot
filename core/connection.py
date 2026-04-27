@@ -1,18 +1,100 @@
 """Connection management for WebSocket clients and Pipecat processes."""
 
+import json
 import subprocess
-from typing import Dict, List, Optional, Tuple
+from pathlib import Path
+from typing import Dict, Iterator, List, Optional, Tuple
 
 from fastapi import WebSocket
 
 from meetingbaas_pipecat.utils.logger import logger
 
-# Global dictionary to store meeting details for each client
-MEETING_DETAILS: Dict[
-    str, Tuple[str, str, Optional[str], bool, str]
-] = {}  # client_id -> (meeting_url, persona_name, meetingbaas_bot_id, enable_tools, streaming_audio_frequency)
+_MEETING_DETAILS_FILE = Path("meeting_details.json")
 
-# Global dictionary to store Pipecat processes
+
+class _PersistentMeetingDetails:
+    """
+    Drop-in replacement for a plain dict that auto-saves to / loads from
+    meeting_details.json on every mutation.
+
+    On server restart the file is re-read, so MeetingBaas WebSocket
+    reconnects can look up their client IDs even after the process restarts.
+
+    Tuple layout per entry:
+        (meeting_url, persona_name, meetingbaas_bot_id, enable_tools, streaming_audio_frequency)
+    """
+
+    def __init__(self) -> None:
+        self._data: Dict[str, list] = {}
+        self._load()
+
+    # ------------------------------------------------------------------ I/O
+    def _load(self) -> None:
+        if _MEETING_DETAILS_FILE.exists():
+            try:
+                raw = json.loads(_MEETING_DETAILS_FILE.read_text(encoding="utf-8"))
+                self._data = {k: list(v) for k, v in raw.items()}
+                if self._data:
+                    logger.info(
+                        f"Restored {len(self._data)} meeting(s) from {_MEETING_DETAILS_FILE}"
+                    )
+            except Exception as e:
+                logger.warning(f"Could not load {_MEETING_DETAILS_FILE}: {e}")
+                self._data = {}
+
+    def _save(self) -> None:
+        try:
+            _MEETING_DETAILS_FILE.write_text(
+                json.dumps(self._data, indent=2), encoding="utf-8"
+            )
+        except Exception as e:
+            logger.warning(f"Could not save {_MEETING_DETAILS_FILE}: {e}")
+
+    # --------------------------------------------------------- dict interface
+    def __setitem__(self, key: str, value: tuple) -> None:
+        self._data[key] = list(value)
+        self._save()
+
+    def __getitem__(self, key: str) -> tuple:
+        return tuple(self._data[key])
+
+    def __delitem__(self, key: str) -> None:
+        del self._data[key]
+        self._save()
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._data
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
+
+    def get(self, key: str, default=None):
+        v = self._data.get(key)
+        return tuple(v) if v is not None else default
+
+    def items(self):
+        return {k: tuple(v) for k, v in self._data.items()}.items()
+
+    def keys(self):
+        return self._data.keys()
+
+    def values(self):
+        return [tuple(v) for v in self._data.values()]
+
+    def pop(self, key: str, *args):
+        result = self._data.pop(key, *args)
+        self._save()
+        return tuple(result) if isinstance(result, list) else result
+
+
+# Global dictionary to store meeting details for each client
+# client_id -> (meeting_url, persona_name, meetingbaas_bot_id, enable_tools, streaming_audio_frequency)
+MEETING_DETAILS = _PersistentMeetingDetails()
+
+# Global dictionary to store Pipecat processes (not persisted — processes die on restart)
 PIPECAT_PROCESSES: Dict[str, subprocess.Popen] = {}  # client_id -> process
 
 

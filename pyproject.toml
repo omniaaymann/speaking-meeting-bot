@@ -15,9 +15,9 @@ parallel = "scripts.parallel:main"
 api = "api:start_server"
 
 [tool.poetry.dependencies]
-python = "^3.11"
+python = ">=3.11,<3.14"
 python-dotenv = "^1.0.1"
-pipecat-ai = {extras = ["cartesia", "daily", "deepgram", "openai", "silero", "websocket"], version = "^0.0.69"}
+pipecat-ai = {extras = ["kokoro", "whisper", "openai", "silero", "websocket"], version = "^0.0.108"}
 ruff = "^0.7.3"
 pytz = "^2024.2"
 aiohttp = "^3.10.10"
@@ -29,10 +29,8 @@ uvicorn = "^0.27.1"
 websockets = ">=13.1,<14.0"
 pyyaml = "^6.0"
 requests = "^2.31.0"
-daily = "^0.2.1"
 
 [tool.poetry.group.dev.dependencies]
-grpcio-tools = "<=1.67.1"
 ipdb = "^0.13.13"
 
 [tool.ruff]

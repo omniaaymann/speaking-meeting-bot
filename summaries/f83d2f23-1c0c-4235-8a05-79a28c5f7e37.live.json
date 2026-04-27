@@ -1,0 +1,42 @@
+{
+  "bot_id": "f83d2f23-1c0c-4235-8a05-79a28c5f7e37",
+  "updated_at": "2026-04-22T11:22:08.730505Z",
+  "turn_count": 7,
+  "transcript": [
+    {
+      "turn": 1,
+      "speaker": "Meeting Bot",
+      "content": "Nice to meet you! What's the agenda for today's meeting?"
+    },
+    {
+      "turn": 2,
+      "speaker": "Omnia Ayman",
+      "content": "Today's agenda is to talk about the security master."
+    },
+    {
+      "turn": 3,
+      "speaker": "Omnia Ayman",
+      "content": "Teacher"
+    },
+    {
+      "turn": 4,
+      "speaker": "Omnia Ayman",
+      "content": "What's your name?"
+    },
+    {
+      "turn": 5,
+      "speaker": "Meeting Bot",
+      "content": "Nice to meet you. I am Meeting Bot, and based on the L10 format, we should start with the Segue segment. Let us begin with our personal and professional good news.  Sarah, would you like to share one best from this week? And also, would you like me to take a look at our previous meeting's notes?"
+    },
+    {
+      "turn": 6,
+      "speaker": "Omnia Ayman",
+      "content": "Who is Sarah?"
+    },
+    {
+      "turn": 7,
+      "speaker": "Meeting Bot",
+      "content": "Sarah, what's your name and role in this meeting?"
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 """WebSocket routes for the Speaking Meeting Bot API."""
 
 import asyncio
+import json
+from pathlib import Path
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -26,6 +28,9 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
     """Handle WebSocket connections from clients."""
     await registry.connect(websocket, client_id)
     logger.info(f"Client {client_id} connected")
+
+    # Clear any stale closing flag so a reconnected client can send/receive again.
+    message_router.unmark_closing(client_id)
 
     try:
         # Get meeting details from our in-memory storage
@@ -103,33 +108,57 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 logger.info(
                     f"Received text message from client {client_id}: {text_data[:100]}..."
                 )
+                # Parse participant status to track the current human speaker in real-time.
+                # MeetingBaas sends arrays like:
+                #   [{"name":"BaaS onboarder","id":1,"isSpeaking":false},
+                #    {"name":"Omnia Ayman","id":2,"isSpeaking":true}]
+                # We write whoever has isSpeaking=true (and isn't the bot) to a small
+                # file so the Pipecat subprocess can label transcript turns by name.
+                if meetingbaas_bot_id:
+                    try:
+                        participants = json.loads(text_data)
+                        if isinstance(participants, list):
+                            current_speaker = None
+                            for p in participants:
+                                if p.get("isSpeaking") and p.get("name") and p.get("name") != persona_name:
+                                    current_speaker = p["name"]
+                                    break
+                            if current_speaker:
+                                speaker_path = Path("summaries") / f"{meetingbaas_bot_id}.speaker.json"
+                                speaker_path.parent.mkdir(exist_ok=True)
+                                speaker_path.write_text(
+                                    json.dumps({"current_speaker": current_speaker}),
+                                    encoding="utf-8",
+                                )
+                    except Exception:
+                        pass
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected for client {client_id}")
     except Exception as e:
         logger.error(f"Error in WebSocket connection: {e} (repr: {repr(e)})")
     finally:
-        # Clean up using internal_client_id
+        # Keep both MEETING_DETAILS and the Pipecat process alive across
+        # MeetingBaas disconnects. MeetingBaas will reconnect after a timeout;
+        # we want Pipecat's models to already be loaded when it does.
+        #
+        # Cleanup only happens when DELETE /bots/{id} is called explicitly.
+        #
+        # However, if Pipecat has already exited on its own (pipeline finished),
+        # clean it up so a fresh process can start on the next reconnect.
         if internal_client_id in PIPECAT_PROCESSES:
             process = PIPECAT_PROCESSES[internal_client_id]
-            if process and process.poll() is None:  # If process is still running
-                try:
-                    if terminate_process_gracefully(process, timeout=3.0):
-                        logger.info(
-                            f"Gracefully terminated Pipecat process for client {internal_client_id}"
-                        )
-                    else:
-                        logger.warning(
-                            f"Had to forcefully kill Pipecat process for client {internal_client_id}"
-                        )
-                except Exception as e:
-                    logger.error(f"Error terminating process: {e}")
-            # Remove from our storage
-            PIPECAT_PROCESSES.pop(internal_client_id, None)
+            if process and process.poll() is not None:
+                # Process already exited — remove the stale entry
+                PIPECAT_PROCESSES.pop(internal_client_id, None)
+                logger.info(f"Pipecat process for {internal_client_id} already exited; removed")
+            else:
+                logger.info(
+                    f"Keeping Pipecat process alive for {internal_client_id} "
+                    "(MeetingBaas will reconnect)"
+                )
 
-        if internal_client_id in MEETING_DETAILS:
-            MEETING_DETAILS.pop(internal_client_id, None)
-
-        # Mark client as closing to prevent further message sending
+        # Mark client as closing to prevent stale message forwarding during
+        # the gap between disconnect and reconnect.
         message_router.mark_closing(internal_client_id)
 
         # Gracefully disconnect - wrapping in try/except to handle already closed connections

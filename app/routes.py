@@ -61,6 +61,19 @@ async def join_meeting(request: BotRequest, client_request: Request):
     Launches an AI-powered bot that joins a video meeting through MeetingBaas
     and processes audio using Pipecat's voice AI framework.
     """
+    try:
+        return await _join_meeting_impl(request, client_request)
+    except Exception as exc:
+        import traceback
+        logger.error(f"Unhandled error in /bots: {exc}\n{traceback.format_exc()}")
+        return JSONResponse(
+            content={"message": f"Internal error: {exc}", "status": "error"},
+            status_code=500,
+        )
+
+
+async def _join_meeting_impl(request: BotRequest, client_request: Request):
+    """Inner implementation — wrapped by join_meeting for error surfacing."""
     # Validate required parameters
     if not request.meeting_url:
         return JSONResponse(
@@ -555,12 +568,78 @@ async def meetingbaas_webhook(request: Request):
     """
     Webhook endpoint for MeetingBaas callbacks.
 
-    Receives events like bot_joined, bot_left, transcription, etc.
+    Receives events like bot.joined, bot.left, bot.completed (with transcription).
+    Saves all events and triggers summary generation on bot.completed.
     """
+    from app.services.summary_service import record_webhook_event
     try:
         body = await request.json()
-        logger.info(f"Received MeetingBaas webhook: {body}")
+        event_type = body.get("event", "unknown")
+        bot_id = body.get("data", {}).get("bot_id") or body.get("bot_id")
+
+        logger.info(f"Received MeetingBaas webhook: event={event_type}, bot_id={bot_id}")
+
+        if bot_id:
+            record_webhook_event(bot_id, body)
+            logger.info(f"Webhook event '{event_type}' recorded for bot {bot_id}")
+
         return {"status": "ok"}
     except Exception as e:
         logger.error(f"Error processing webhook: {e}")
         return {"status": "error", "message": str(e)}
+
+
+@router.get(
+    "/summaries",
+    tags=["summaries"],
+    status_code=status.HTTP_200_OK,
+)
+async def list_summaries():
+    """List all saved meeting summaries (newest first)."""
+    from app.services.summary_service import list_summaries as _list
+    return {"summaries": _list()}
+
+
+@router.get(
+    "/summaries/{bot_id}",
+    tags=["summaries"],
+    status_code=status.HTTP_200_OK,
+)
+async def get_summary(bot_id: str):
+    """Get the full transcript and AI summary for a specific meeting."""
+    from app.services.summary_service import load_summary
+    data = load_summary(bot_id)
+    if not data:
+        return JSONResponse(
+            status_code=404,
+            content={"message": f"No summary found for bot {bot_id}", "status": "error"},
+        )
+    return data
+
+
+@router.get(
+    "/transcript/live/{bot_id}",
+    tags=["summaries"],
+    status_code=status.HTTP_200_OK,
+)
+async def get_live_transcript(bot_id: str):
+    """
+    Return the current transcript of an in-progress meeting.
+
+    The file is updated every ~5 seconds by the Pipecat subprocess after each
+    conversation exchange. Returns 404 if the meeting has not started yet.
+    Once the meeting ends the live file is removed and the final structured
+    summary is available at GET /summaries/{bot_id}.
+    """
+    from app.services.summary_service import load_live_transcript
+    data = load_live_transcript(bot_id)
+    if not data:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "message": f"No live transcript found for bot {bot_id}. "
+                           "The meeting may not have started yet, or has already ended.",
+                "status": "not_found",
+            },
+        )
+    return data
