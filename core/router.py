@@ -19,6 +19,11 @@ class MessageRouter:
         self.closing_clients.add(client_id)
         self.logger.debug(f"Marked client {client_id} as closing")
 
+    def unmark_closing(self, client_id: str):
+        """Remove the closing flag so a reconnected client can receive data again."""
+        self.closing_clients.discard(client_id)
+        self.logger.debug(f"Unmarked client {client_id} as closing")
+
     async def send_binary(self, message: bytes, client_id: str):
         """Send binary data to a client."""
         if client_id in self.closing_clients:

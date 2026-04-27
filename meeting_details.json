@@ -1,0 +1,128 @@
+{
+  "a0cc46fd-ba82-4eb3-8b65-aef95454d9a2": [
+    "https://meet.google.com/stn-etct-axt",
+    "Meeting Assistant",
+    "7048ef64-8f03-4979-942e-2c04709e82f4",
+    true,
+    "16khz"
+  ],
+  "26a8b284-2005-4fc0-977c-25ee1d889b1f": [
+    "https://meet.google.com/urc-hzct-rxo",
+    "Meeting Assistant",
+    "2896fcbe-64a4-4300-83f2-e0d64062896d",
+    true,
+    "16khz"
+  ],
+  "cf5d3485-a9b3-4b55-b565-de29ffd9d092": [
+    "https://meet.google.com/mqr-dsgt-mns",
+    "BaaS onboarder",
+    "cb699b64-8752-4ba3-9489-62f0661f2975",
+    true,
+    "16khz"
+  ],
+  "c10de0fa-1034-4f9f-8970-db6d49687b16": [
+    "https://meet.google.com/xed-qoun-fzv",
+    "BaaS onboarder",
+    "3caab26b-3eda-4241-ac10-d40dd647ca88",
+    true,
+    "16khz"
+  ],
+  "f99222ba-196e-4d19-8780-0a999eddec6f": [
+    "https://meet.google.com/uyg-hyba-bmw",
+    "BaaS onboarder",
+    "f881a01c-3bd1-442e-af92-1ae8672a9791",
+    true,
+    "16khz"
+  ],
+  "84bad932-2597-4f66-8de2-48091b823cbd": [
+    "https://meet.google.com/uyg-hyba-bmw",
+    "BaaS onboarder",
+    "8cd60e3c-4e24-4bdd-91a2-fe8e9738aa31",
+    true,
+    "16khz"
+  ],
+  "e13f5133-b8a8-4ed6-9981-78a183abccac": [
+    "https://meet.google.com/gkn-umhu-ttj",
+    "BaaS onboarder",
+    "677b49d1-523d-4cb0-9013-8b58b1aec5ab",
+    true,
+    "16khz"
+  ],
+  "186a19bc-7792-4557-a88e-75a5cb77105b": [
+    "https://meet.google.com/gkn-umhu-ttj",
+    "BaaS onboarder",
+    "3cb2a2da-3b31-4b8f-b4a0-992b51a91f3d",
+    true,
+    "16khz"
+  ],
+  "0dd4a4bf-57a1-47f3-877d-435c0297b2c1": [
+    "https://meet.google.com/wuh-cpkn-uym",
+    "BaaS onboarder",
+    "89ddf013-05cf-4232-b673-0a28d820659f",
+    true,
+    "16khz"
+  ],
+  "7720700e-440a-45c9-b7b4-b12041569acc": [
+    "https://meet.google.com/wzn-cnyn-asf",
+    "BaaS onboarder",
+    "35850f25-a5a5-4647-8643-c4e1db346ad0",
+    true,
+    "16khz"
+  ],
+  "e66c50ac-ec96-49a0-bb9b-5e18aa2d554b": [
+    "https://meet.google.com/szd-zvws-xob",
+    "BaaS onboarder",
+    "aea46d39-a428-4d2a-86cc-2109b2b5bab7",
+    true,
+    "16khz"
+  ],
+  "0d0a3ba8-ea3a-4c3b-85a7-6c634ea8452d": [
+    "https://meet.google.com/byg-yqxa-jsv",
+    "BaaS onboarder",
+    "a292cec6-66d6-40f8-8516-3034b85a048e",
+    true,
+    "16khz"
+  ],
+  "a2742d3a-9906-4a3b-9a9a-44f084e482ae": [
+    "https://meet.google.com/odc-ozcf-kyo",
+    "BaaS onboarder",
+    "cbf08efd-017a-4fe8-9bfc-f1de0825ff41",
+    true,
+    "16khz"
+  ],
+  "713b8fb4-fd39-4363-b639-93f0123ad7b0": [
+    "https://meet.google.com/vhe-qmmb-cqs",
+    "BaaS onboarder",
+    "5fbc558b-e8e1-49ee-ba3a-d6152fead71e",
+    true,
+    "16khz"
+  ],
+  "ae279c9b-55e7-4a52-a157-c58e1ce5607c": [
+    "https://meet.google.com/vhe-qmmb-cqs",
+    "BaaS onboarder",
+    "f903f881-740d-41ae-b3bd-a94ecd1ec8a9",
+    true,
+    "16khz"
+  ],
+  "5f56d0bd-7c99-4e8f-a40b-0262b5d1201f": [
+    "https://meet.google.com/vhe-qmmb-cqs",
+    "BaaS onboarder",
+    "bb8ca243-e9f0-4bbb-a64b-5da7bb916c92",
+    true,
+    "16khz"
+  ],
+  "2a357097-0663-482b-8a0e-7cd985071590": [
+    "https://meet.google.com/ydt-pydn-qsj",
+    "Meeting Assistant",
+    "a75ab85e-20e4-4aa9-9756-f03c09e4a5e1",
+    true,
+    "16khz"
+  ],
+  "803e1af8-db6f-4d32-9740-174b1fe5c1ee": [
+    "https://meet.google.com/ydt-pydn-qsj",
+    "Meeting Assistant Bot",
+    "f83d2f23-1c0c-4235-8a05-79a28c5f7e37",
+    true,
+    "16khz"
+  ]
+}

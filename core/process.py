@@ -1,12 +1,13 @@
 """Process management for Pipecat processes."""
 
+import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
-from typing import Any, Dict
-import json
 import threading
+from typing import Any, Dict
 
 from meetingbaas_pipecat.utils.logger import logger
 
@@ -44,8 +45,15 @@ def start_pipecat_process(
     """
     logger.info(f"Starting Pipecat process for client {client_id}")
 
-    # Convert persona_data to JSON string
-    persona_data_json = json.dumps(persona_data)
+    # Write persona_data to a temp file to avoid Windows CreateProcess
+    # command-line length limit (32 767 chars). The subprocess reads the file
+    # and deletes it after loading.
+    tmp = tempfile.NamedTemporaryFile(
+        mode="w", suffix=".json", delete=False, encoding="utf-8"
+    )
+    json.dump(persona_data, tmp)
+    tmp.close()
+    persona_data_file = tmp.name
 
     # Construct the command to run the meetingbaas.py script
     script_path = os.path.join(
@@ -65,8 +73,8 @@ def start_pipecat_process(
         websocket_url,
         "--meeting-url",
         meeting_url,
-        "--persona-data-json",
-        persona_data_json,
+        "--persona-data-file",   # file path instead of inline JSON
+        persona_data_file,
         "--streaming-audio-frequency",
         streaming_audio_frequency,
     ]

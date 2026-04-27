@@ -22,10 +22,6 @@ class UTFSUploader:
         self.persona_manager = persona_manager
         self.uploaded_urls = self._load_existing_urls()
 
-        # Configure logger levels
-        logger.remove()
-        logger.add(lambda msg: print(msg), level="INFO")
-
     def _load_existing_urls(self) -> dict:
         """Load existing image URLs from personas"""
         return self.persona_manager.get_image_urls()

@@ -1,0 +1,12 @@
+{
+  "bot_id": "a75ab85e-20e4-4aa9-9756-f03c09e4a5e1",
+  "updated_at": "2026-04-22T11:19:17.505929Z",
+  "turn_count": 1,
+  "transcript": [
+    {
+      "turn": 1,
+      "speaker": "Meeting Bot",
+      "content": "Welcome to our meeting! Is this a virtual meeting or in-person? How can I assist you today? Would you like to:\n\nTake attendance\nReview the agenda\nStart discussing topics\nNote actions items and tasks\nEnd the meeting with summaries and next steps? Let me know how I can support your meeting!"
+    }
+  ]
+}

@@ -42,6 +42,10 @@ class ImageService:
         size: tuple[int, int] = (512, 512)
         ) -> str:
 
+        if not self.replicate_key:
+            logger.warning("REPLICATE_KEY not set — skipping image generation.")
+            return None
+
         try:
             # Add style to prompt
             full_prompt = f"{style} style, {prompt}"
@@ -97,9 +101,9 @@ class ImageService:
 
             return file_url
         
-        except Exception as e:       
+        except Exception as e:
             logger.error(f"Failed to generate image: {str(e)}")
-            raise ValueError(f"Failed to generate image: {str(e)}") from e
+            return None
 
 
 # Create global instance

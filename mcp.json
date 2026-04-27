@@ -1,0 +1,11 @@
+{
+    "mcpServers": {
+        "socraticode": {
+            "command": "npx",
+            "args": [
+                "-y",
+                "socraticode"
+            ]
+        }
+    }
+}
